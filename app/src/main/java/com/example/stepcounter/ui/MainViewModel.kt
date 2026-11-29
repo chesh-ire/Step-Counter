@@ -13,6 +13,7 @@ import com.example.stepcounter.data.repository.FriendsRepository
 import com.example.stepcounter.data.repository.GroupResult
 import com.example.stepcounter.data.repository.StepGroup
 import com.example.stepcounter.data.repository.HealthRepository
+import com.example.stepcounter.notification.OvertakeNotifier
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -24,7 +25,8 @@ import java.util.Calendar
 class MainViewModel(
     private val repository: HealthRepository,
     private val goalPreferences: GoalPreferences,
-    private val friendsRepository: FriendsRepository
+    private val friendsRepository: FriendsRepository,
+    private val overtakeNotifier: OvertakeNotifier
 ) : ViewModel() {
 
     val userGoals = goalPreferences.userGoalsFlow
@@ -205,6 +207,48 @@ class MainViewModel(
                         goal = goal
                     )
                 }
+        }
+
+        // Watch the live leaderboard and fire a fun notification whenever a friend
+        // crosses from behind me to ahead of me.
+        viewModelScope.launch {
+            watchForOvertakes()
+        }
+    }
+
+    /**
+     * Compares each leaderboard update against the previous one. A friend "overtakes" me
+     * when they were at or below my step count last snapshot and are strictly ahead now.
+     * The very first snapshot only seeds the baseline, and freshly-added friends who are
+     * already ahead don't trigger a notification (they must have been present before).
+     */
+    private suspend fun watchForOvertakes() {
+        // friendId -> their step count in the previous snapshot
+        var previousRivalSteps: Map<String, Int>? = null
+        var previousMySteps = 0
+
+        leaderboard.collect { board ->
+            val mySteps = board.firstOrNull { it.isMe }?.steps ?: 0
+            val currentRivalSteps = board.filterNot { it.isMe }.associate { it.id to it.steps }
+            val prev = previousRivalSteps
+
+            if (prev != null) {
+                board.filterNot { it.isMe }.forEach { rival ->
+                    val theirPrev = prev[rival.id] ?: return@forEach // not seen before — skip
+                    val wasBehindOrTied = theirPrev <= previousMySteps
+                    val isAheadNow = rival.steps > mySteps
+                    if (wasBehindOrTied && isAheadNow) {
+                        overtakeNotifier.notifyOvertaken(
+                            rivalName = rival.name,
+                            rivalSteps = rival.steps,
+                            stepsBehind = rival.steps - mySteps
+                        )
+                    }
+                }
+            }
+
+            previousRivalSteps = currentRivalSteps
+            previousMySteps = mySteps
         }
     }
 
@@ -402,12 +446,13 @@ class MainViewModel(
     class Factory(
         private val repository: HealthRepository,
         private val goalPreferences: GoalPreferences,
-        private val friendsRepository: FriendsRepository
+        private val friendsRepository: FriendsRepository,
+        private val overtakeNotifier: OvertakeNotifier
     ) : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(MainViewModel::class.java)) {
                 @Suppress("UNCHECKED_CAST")
-                return MainViewModel(repository, goalPreferences, friendsRepository) as T
+                return MainViewModel(repository, goalPreferences, friendsRepository, overtakeNotifier) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class")
         }

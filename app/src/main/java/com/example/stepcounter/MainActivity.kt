@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val app = application as StepCounterApp
             val viewModel: MainViewModel = viewModel(
-                factory = MainViewModel.Factory(app.repository, app.goalPreferences, app.friendsRepository)
+                factory = MainViewModel.Factory(app.repository, app.goalPreferences, app.friendsRepository, app.overtakeNotifier)
             )
             
             val userGoals by viewModel.userGoals.collectAsStateWithLifecycle()

@@ -12,6 +12,7 @@ import com.example.stepcounter.data.local.AppDatabase
 import com.example.stepcounter.data.preferences.GoalPreferences
 import com.example.stepcounter.data.repository.FriendsRepository
 import com.example.stepcounter.data.repository.HealthRepository
+import com.example.stepcounter.notification.OvertakeNotifier
 import com.example.stepcounter.worker.NudgeWorker
 import java.util.concurrent.TimeUnit
 
@@ -30,6 +31,7 @@ class StepCounterApp : Application() {
     }
     val goalPreferences by lazy { GoalPreferences(this) }
     val friendsRepository by lazy { FriendsRepository() }
+    val overtakeNotifier by lazy { OvertakeNotifier(this) }
 
     override fun onCreate() {
         super.onCreate()
