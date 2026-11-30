@@ -174,15 +174,22 @@ class FriendsRepository {
             val ref = root.child("users")
             val listener = object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
+                    // Remote steps are a single dateless scalar that only changes when that
+                    // member's own device republishes. A member whose device last published
+                    // before today's midnight is showing yesterday's count, so treat it as 0
+                    // until they republish today's steps.
+                    val startOfToday = getStartOfDay()
                     val users = snapshot.children.mapNotNull { child ->
                         val id = child.key ?: return@mapNotNull null
+                        val lastUpdated = child.child("lastUpdated").getValue(Long::class.java) ?: 0L
+                        val rawSteps = child.child("steps").getValue(Long::class.java)?.toInt() ?: 0
                         FriendProfile(
                             id = id,
                             name = child.child("name").getValue(String::class.java) ?: "Friend",
                             code = child.child("code").getValue(String::class.java) ?: "",
-                            steps = child.child("steps").getValue(Long::class.java)?.toInt() ?: 0,
+                            steps = if (lastUpdated < startOfToday) 0 else rawSteps,
                             goal = child.child("goal").getValue(Long::class.java)?.toInt() ?: 10000,
-                            lastUpdated = child.child("lastUpdated").getValue(Long::class.java) ?: 0L
+                            lastUpdated = lastUpdated
                         )
                     }
                     trySend(users)
@@ -352,6 +359,15 @@ class FriendsRepository {
             ref.addValueEventListener(listener)
             awaitClose { ref.removeEventListener(listener) }
         }
+
+    /** Start of the current day in the device's local timezone, in millis. */
+    private fun getStartOfDay(): Long =
+        java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
 
     /** Short, unambiguous share code for a group (same alphabet as friend codes). */
     private fun generateGroupCode(): String {
