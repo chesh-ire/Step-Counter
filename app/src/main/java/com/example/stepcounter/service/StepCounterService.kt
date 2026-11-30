@@ -46,10 +46,23 @@ class StepCounterService : Service(), SensorEventListener {
     override fun onCreate() {
         super.onCreate()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        // Prefer the wake-up step counter: a non-wake-up sensor buffers steps while the
+        // screen is off and only delivers them when the CPU next wakes, which leaves
+        // lastActivityTimestamp stale and makes the idle nudge fire while the user is
+        // actually walking. Fall back to the standard sensor if no wake-up variant exists.
+        stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
 
         if (stepSensor != null) {
-            sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_FASTEST)
+            // Allow batching for up to 5 minutes so screen-off walking is still reported
+            // promptly enough for the idle check, without waking the CPU on every step.
+            val maxReportLatencyUs = 5 * 60 * 1_000_000
+            sensorManager.registerListener(
+                this,
+                stepSensor,
+                SensorManager.SENSOR_DELAY_NORMAL,
+                maxReportLatencyUs
+            )
         }
 
         val filter = IntentFilter().apply {

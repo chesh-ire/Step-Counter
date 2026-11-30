@@ -403,10 +403,13 @@ private fun GroupsPane(
 
             if (selectedGroup != null) {
                 item {
+                    val ownerName = if (selectedGroup.isCreator(myId)) "You"
+                        else groupLeaderboard.firstOrNull { it.id == selectedGroup.createdBy }?.name
                     GroupHeaderCard(
                         group = selectedGroup,
                         memberCount = groupLeaderboard.size.coerceAtLeast(selectedGroup.memberIds.size),
                         isCreator = selectedGroup.isCreator(myId),
+                        ownerName = ownerName,
                         onAddMembers = onAddMembers
                     )
                 }
@@ -492,6 +495,7 @@ private fun GroupHeaderCard(
     group: StepGroup,
     memberCount: Int,
     isCreator: Boolean,
+    ownerName: String?,
     onAddMembers: () -> Unit
 ) {
     val context = LocalContext.current
@@ -508,6 +512,23 @@ private fun GroupHeaderCard(
                         "$memberCount ${if (memberCount == 1) "member" else "members"}",
                         color = TextGray, fontSize = 12.sp
                     )
+                    ownerName?.let {
+                        Spacer(Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = AccentCyan,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "Created by $it",
+                                color = TextGray,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                 }
                 IconButton(onClick = {
                     val share = Intent(Intent.ACTION_SEND).apply {

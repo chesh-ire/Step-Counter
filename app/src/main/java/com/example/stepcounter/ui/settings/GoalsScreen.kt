@@ -22,6 +22,20 @@ import androidx.compose.ui.unit.sp
 import com.example.stepcounter.data.preferences.UserGoals
 import com.example.stepcounter.ui.components.BottomNavigationBar
 import com.example.stepcounter.ui.theme.*
+import kotlin.math.roundToInt
+
+// The app credits ~0.04 kcal/step for an average 70kg person (see StepCounterService).
+// We scale that by the user's own weight so the estimate is person-dependent and stays
+// consistent with how the app actually awards calories. It's a rough guide, not medical advice.
+private const val BASE_CALORIES_PER_STEP = 0.04
+private const val REFERENCE_WEIGHT_KG = 70.0
+
+fun stepsToBurnCalories(calorieGoal: Int, weightKg: Double): Int {
+    if (calorieGoal <= 0) return 0
+    val weight = if (weightKg > 0) weightKg else REFERENCE_WEIGHT_KG
+    val caloriesPerStep = BASE_CALORIES_PER_STEP * (weight / REFERENCE_WEIGHT_KG)
+    return (calorieGoal / caloriesPerStep).roundToInt()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,6 +119,31 @@ fun GoalsScreen(
                         icon = Icons.Rounded.LocalFireDepartment,
                         color = CalorieOrange
                     )
+                    val estimatedSteps = stepsToBurnCalories(
+                        calorieGoal.toIntOrNull() ?: 0,
+                        weightGoal.toDoubleOrNull() ?: 0.0
+                    )
+                    if (estimatedSteps > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, start = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.DirectionsWalk,
+                                contentDescription = null,
+                                tint = CalorieOrange,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "≈ ${"%,d".format(estimatedSteps)} steps to burn this",
+                                color = TextGray,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                 }
                 item {
                     GoalInputItem(

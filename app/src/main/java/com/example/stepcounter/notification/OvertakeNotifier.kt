@@ -36,12 +36,14 @@ class OvertakeNotifier(private val context: Context) {
         val text = "$rivalName just overtook you with ${"%,d".format(rivalSteps)} steps — " +
             "you're only ${"%,d".format(stepsBehind)} behind. ${TAUNTS.random()}"
 
-        val notification = NotificationCompat.Builder(context, StepCounterApp.CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, StepCounterApp.ALERT_CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(R.drawable.placeholder)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .build()

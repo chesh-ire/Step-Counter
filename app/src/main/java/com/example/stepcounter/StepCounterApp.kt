@@ -51,19 +51,37 @@ class StepCounterApp : Application() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Step Counter Notifications"
-            val descriptionText = "Notifications for step counting and nudges"
-            val importance = NotificationManager.IMPORTANCE_DEFAULT
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-            }
             val notificationManager: NotificationManager =
                 getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+
+            // Default channel: ongoing step-counting service notification (quiet).
+            val mainChannel = NotificationChannel(
+                CHANNEL_ID,
+                "Step Counter Notifications",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Notifications for step counting and nudges"
+            }
+
+            // High-importance channel: time-sensitive leaderboard alerts that should
+            // pop up as a heads-up. Importance is fixed at creation time, so these alerts
+            // live on their own channel instead of trying (and failing) to raise CHANNEL_ID.
+            val alertChannel = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                "Leaderboard Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Heads-up alerts when a friend overtakes you"
+                enableVibration(true)
+            }
+
+            notificationManager.createNotificationChannel(mainChannel)
+            notificationManager.createNotificationChannel(alertChannel)
         }
     }
 
     companion object {
         const val CHANNEL_ID = "step_counter_channel"
+        const val ALERT_CHANNEL_ID = "step_alerts_channel"
     }
 }
