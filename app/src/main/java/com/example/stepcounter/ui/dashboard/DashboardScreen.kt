@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.stepcounter.ui.MainViewModel
 import com.example.stepcounter.ui.components.BottomNavigationBar
 import com.example.stepcounter.ui.theme.*
+import com.example.stepcounter.widget.StepWidgetProvider
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -48,12 +50,33 @@ fun DashboardScreen(
 
     val netCalories = (caloriesConsumed - caloriesBurned)
 
+    val context = LocalContext.current
+    var showWidgetHelp by remember { mutableStateOf(false) }
+    if (showWidgetHelp) {
+        AlertDialog(
+            onDismissRequest = { showWidgetHelp = false },
+            confirmButton = {
+                TextButton(onClick = { showWidgetHelp = false }) { Text("Got it", color = AccentCyan) }
+            },
+            title = { Text("Add the step widget", color = TextWhite) },
+            text = {
+                Text(
+                    "Your launcher doesn't support adding widgets from inside apps. " +
+                        "Long-press an empty spot on your home screen, tap Widgets, " +
+                        "then find StepCounter → Daily Steps.",
+                    color = TextGray
+                )
+            },
+            containerColor = CardNavy
+        )
+    }
+
     Scaffold(
         containerColor = DeepNavy,
         topBar = {
-            TopAppBar(
+            CenterAlignedTopAppBar(
                 title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Steps Tracker", color = TextWhite, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Text(
                             text = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date()),
@@ -62,7 +85,18 @@ fun DashboardScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                actions = {
+                    IconButton(onClick = {
+                        if (!StepWidgetProvider.requestPin(context)) showWidgetHelp = true
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = "Add step widget to home screen",
+                            tint = AccentCyan
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent)
             )
         },
         bottomBar = {

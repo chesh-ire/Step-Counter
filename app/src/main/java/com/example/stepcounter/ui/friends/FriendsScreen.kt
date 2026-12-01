@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -69,6 +70,8 @@ fun FriendsScreen(
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
     var showAddMembers by remember { mutableStateOf(false) }
+    var showDeleteGroup by remember { mutableStateOf(false) }
+    var showLeaveGroup by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val selectedGroup = groups.firstOrNull { it.id == selectedGroupId }
@@ -120,6 +123,8 @@ fun FriendsScreen(
                 is GroupResult.Created -> "Group \"${result.group.name}\" created! 🎉"
                 is GroupResult.Joined -> "You joined ${result.name}!"
                 is GroupResult.MemberAdded -> "Added ${result.name} to the group"
+                is GroupResult.Deleted -> "Deleted \"${result.name}\""
+                is GroupResult.Left -> "You left \"${result.name}\""
                 GroupResult.NotFound -> "No group found with that code"
                 GroupResult.AlreadyMember -> "Already in that group"
                 GroupResult.NotAllowed -> "Only the group creator can add members"
@@ -240,7 +245,9 @@ fun FriendsScreen(
                         onCreateGroup = { showCreateGroup = true },
                         onJoinGroup = { showJoinGroup = true },
                         onAddMembers = { showAddMembers = true },
-                        onEditName = { showRenameDialog = true }
+                        onEditName = { showRenameDialog = true },
+                        onDeleteGroup = { showDeleteGroup = true },
+                        onLeaveGroup = { showLeaveGroup = true }
                     )
                 }
             }
@@ -291,6 +298,28 @@ fun FriendsScreen(
             candidates = candidates,
             onAdd = { friendId -> viewModel.addFriendToGroup(selectedGroup.id, friendId) },
             onDismiss = { showAddMembers = false }
+        )
+    }
+
+    if (showDeleteGroup && selectedGroup != null) {
+        DeleteGroupDialog(
+            groupName = selectedGroup.name,
+            onConfirm = {
+                viewModel.deleteGroup(selectedGroup.id)
+                showDeleteGroup = false
+            },
+            onDismiss = { showDeleteGroup = false }
+        )
+    }
+
+    if (showLeaveGroup && selectedGroup != null) {
+        LeaveGroupDialog(
+            groupName = selectedGroup.name,
+            onConfirm = {
+                viewModel.leaveGroup(selectedGroup.id)
+                showLeaveGroup = false
+            },
+            onDismiss = { showLeaveGroup = false }
         )
     }
 }
@@ -372,7 +401,9 @@ private fun GroupsPane(
     onCreateGroup: () -> Unit,
     onJoinGroup: () -> Unit,
     onAddMembers: () -> Unit,
-    onEditName: () -> Unit
+    onEditName: () -> Unit,
+    onDeleteGroup: () -> Unit,
+    onLeaveGroup: () -> Unit
 ) {
     val maxSteps = (groupLeaderboard.maxOfOrNull { it.steps } ?: 1).coerceAtLeast(1)
 
@@ -410,7 +441,9 @@ private fun GroupsPane(
                         memberCount = groupLeaderboard.size.coerceAtLeast(selectedGroup.memberIds.size),
                         isCreator = selectedGroup.isCreator(myId),
                         ownerName = ownerName,
-                        onAddMembers = onAddMembers
+                        onAddMembers = onAddMembers,
+                        onDeleteGroup = onDeleteGroup,
+                        onLeaveGroup = onLeaveGroup
                     )
                 }
 
@@ -496,7 +529,9 @@ private fun GroupHeaderCard(
     memberCount: Int,
     isCreator: Boolean,
     ownerName: String?,
-    onAddMembers: () -> Unit
+    onAddMembers: () -> Unit,
+    onDeleteGroup: () -> Unit,
+    onLeaveGroup: () -> Unit
 ) {
     val context = LocalContext.current
     Card(
@@ -541,6 +576,23 @@ private fun GroupHeaderCard(
                     context.startActivity(Intent.createChooser(share, "Share group code"))
                 }) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share group code", tint = AccentCyan)
+                }
+                if (isCreator) {
+                    IconButton(onClick = onDeleteGroup) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "Delete group",
+                            tint = CalorieOrange
+                        )
+                    }
+                } else {
+                    IconButton(onClick = onLeaveGroup) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = "Exit group",
+                            tint = CalorieOrange
+                        )
+                    }
                 }
             }
 
@@ -716,6 +768,72 @@ private fun JoinGroupDialog(
                 enabled = codeInput.isNotBlank()
             ) {
                 Text("Join", color = AccentCyan, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextGray) }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeleteGroupDialog(
+    groupName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardNavy,
+        titleContentColor = TextWhite,
+        textContentColor = TextGray,
+        icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CalorieOrange) },
+        title = { Text("Delete \"$groupName\"?", fontWeight = FontWeight.Bold) },
+        text = {
+            Text(
+                "This removes the group for everyone right away and frees its code. " +
+                    "It's kept for 30 days before being permanently erased.",
+                color = TextGray,
+                fontSize = 13.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete", color = CalorieOrange, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextGray) }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LeaveGroupDialog(
+    groupName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardNavy,
+        titleContentColor = TextWhite,
+        textContentColor = TextGray,
+        icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = CalorieOrange) },
+        title = { Text("Exit \"$groupName\"?", fontWeight = FontWeight.Bold) },
+        text = {
+            Text(
+                "You'll be removed from this group's leaderboard. " +
+                    "You can rejoin any time with the group code.",
+                color = TextGray,
+                fontSize = 13.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Exit", color = CalorieOrange, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

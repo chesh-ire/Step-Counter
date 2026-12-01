@@ -192,6 +192,11 @@ class MainViewModel(
         viewModelScope.launch {
             _friendIdentity.value = goalPreferences.ensureFriendIdentity()
         }
+
+        // Opportunistically clear out groups whose 30-day soft-delete window has lapsed.
+        viewModelScope.launch {
+            friendsRepository.purgeExpiredDeletedGroups()
+        }
         viewModelScope.launch {
             combine(
                 _friendIdentity.filterNotNull(),
@@ -298,6 +303,34 @@ class MainViewModel(
         viewModelScope.launch {
             _groupActionResult.value =
                 friendsRepository.addMemberToGroup(groupId, identity.userId, friendId)
+        }
+    }
+
+    /**
+     * Delete a group I created. The repository enforces creator-only deletion and soft-
+     * deletes it (kept 30 days, then purged). It disappears from everyone's UI at once; if
+     * it was the selected group, clear the selection so the pane re-selects another.
+     */
+    fun deleteGroup(groupId: String) {
+        val identity = _friendIdentity.value ?: return
+        viewModelScope.launch {
+            val result = friendsRepository.deleteGroup(groupId, identity.userId)
+            _groupActionResult.value = result
+            if (result is GroupResult.Deleted && _selectedGroupId.value == groupId) {
+                _selectedGroupId.value = null
+            }
+        }
+    }
+
+    /** Leave a group I joined (not one I created). Clears the selection if it was selected. */
+    fun leaveGroup(groupId: String) {
+        val identity = _friendIdentity.value ?: return
+        viewModelScope.launch {
+            val result = friendsRepository.leaveGroup(groupId, identity.userId)
+            _groupActionResult.value = result
+            if (result is GroupResult.Left && _selectedGroupId.value == groupId) {
+                _selectedGroupId.value = null
+            }
         }
     }
 

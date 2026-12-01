@@ -55,6 +55,8 @@ sealed class GroupResult {
     data class Created(val group: StepGroup) : GroupResult()
     data class Joined(val name: String) : GroupResult()
     data class MemberAdded(val name: String) : GroupResult()
+    data class Deleted(val name: String) : GroupResult()
+    data class Left(val name: String) : GroupResult()
     object NotFound : GroupResult()
     object AlreadyMember : GroupResult()
     object NotAllowed : GroupResult()
@@ -258,6 +260,97 @@ class FriendsRepository {
         }
     }
 
+    /**
+     * Soft-delete a group. Only its creator may delete it.
+     *
+     * The group vanishes for everyone immediately: we drop it from every member's roster
+     * and free its share code so it can't be re-joined. The group record itself is kept
+     * with a `deletedAt` tombstone and retained for 30 days before
+     * [purgeExpiredDeletedGroups] clears it for good.
+     */
+    suspend fun deleteGroup(groupId: String, requesterId: String): GroupResult {
+        val root = db ?: return GroupResult.Error("Not connected")
+        return try {
+            val snapshot = root.child("groups").child(groupId).readOnce()
+            if (!snapshot.exists()) return GroupResult.NotFound
+
+            val createdBy = snapshot.child("createdBy").getValue(String::class.java)
+                ?: return GroupResult.NotFound
+            if (createdBy != requesterId) return GroupResult.NotAllowed
+
+            val name = snapshot.child("name").getValue(String::class.java) ?: "Group"
+            val code = snapshot.child("code").getValue(String::class.java)
+            val memberIds = snapshot.child("members").children.mapNotNull { it.key }
+
+            val updates = hashMapOf<String, Any?>(
+                "/groups/$groupId/deletedAt" to System.currentTimeMillis()
+            )
+            // Free the share code so the dead group can't be joined.
+            if (!code.isNullOrEmpty()) updates["/groupCodes/$code"] = null
+            // Remove it from every member's roster so it disappears from their UI at once.
+            memberIds.forEach { uid -> updates["/users/$uid/groups/$groupId"] = null }
+
+            root.updateChildrenAwait(updates)
+            GroupResult.Deleted(name)
+        } catch (e: Exception) {
+            Log.w(TAG, "deleteGroup failed", e)
+            GroupResult.Error(e.message ?: "Unknown error")
+        }
+    }
+
+    /**
+     * Leave a group I'm a member of. The creator can't leave (the group would be left
+     * without an owner who can add members or delete it) — they delete it instead.
+     */
+    suspend fun leaveGroup(groupId: String, myId: String): GroupResult {
+        val root = db ?: return GroupResult.Error("Not connected")
+        return try {
+            val snapshot = root.child("groups").child(groupId).readOnce()
+            if (!snapshot.exists() || snapshot.child("deletedAt").exists()) {
+                return GroupResult.NotFound
+            }
+            val createdBy = snapshot.child("createdBy").getValue(String::class.java)
+            if (createdBy == myId) return GroupResult.NotAllowed
+
+            val name = snapshot.child("name").getValue(String::class.java) ?: "Group"
+            root.updateChildrenAwait(
+                hashMapOf<String, Any?>(
+                    "/groups/$groupId/members/$myId" to null,
+                    "/users/$myId/groups/$groupId" to null
+                )
+            )
+            GroupResult.Left(name)
+        } catch (e: Exception) {
+            Log.w(TAG, "leaveGroup failed", e)
+            GroupResult.Error(e.message ?: "Unknown error")
+        }
+    }
+
+    /**
+     * Opportunistic cleanup: permanently removes any group whose soft-delete tombstone is
+     * older than [RETENTION_MS]. Safe to call on every app start — it's a no-op when
+     * nothing has expired. With no server or Cloud Function, retention is enforced here.
+     */
+    suspend fun purgeExpiredDeletedGroups() {
+        val root = db ?: return
+        try {
+            val cutoff = System.currentTimeMillis() - RETENTION_MS
+            val groups = root.child("groups").readOnce()
+            val updates = hashMapOf<String, Any?>()
+            for (child in groups.children) {
+                val groupId = child.key ?: continue
+                val deletedAt = child.child("deletedAt").getValue(Long::class.java) ?: continue
+                if (deletedAt > cutoff) continue
+                updates["/groups/$groupId"] = null
+                val code = child.child("code").getValue(String::class.java)
+                if (!code.isNullOrEmpty()) updates["/groupCodes/$code"] = null
+            }
+            if (updates.isNotEmpty()) root.updateChildrenAwait(updates)
+        } catch (e: Exception) {
+            Log.w(TAG, "purgeExpiredDeletedGroups failed", e)
+        }
+    }
+
     /** Join an existing group by its share code. */
     suspend fun joinGroupByCode(myId: String, rawCode: String): GroupResult {
         val root = db ?: return GroupResult.Error("Not connected")
@@ -322,7 +415,9 @@ class FriendsRepository {
             val ref = root.child("groups").child(groupId)
             val listener = object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
-                    if (!snapshot.exists()) {
+                    // Treat a non-existent or soft-deleted (tombstoned) group as gone, so a
+                    // stale membership backref never renders a dead group.
+                    if (!snapshot.exists() || snapshot.child("deletedAt").exists()) {
                         trySend(null)
                         return
                     }
@@ -381,6 +476,8 @@ class FriendsRepository {
 
     companion object {
         private const val TAG = "FriendsRepository"
+        /** How long a soft-deleted group is retained before it's purged for good. */
+        private const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000 // 30 days
         private const val DATABASE_URL =
             "https://stepcounter-d43d0-default-rtdb.asia-southeast1.firebasedatabase.app"
     }
@@ -399,8 +496,8 @@ private suspend fun DatabaseReference.readOnce(): DataSnapshot =
         })
     }
 
-/** updateChildren as a suspend fun. */
-private suspend fun DatabaseReference.updateChildrenAwait(updates: Map<String, Any>) =
+/** updateChildren as a suspend fun. A null value deletes that path. */
+private suspend fun DatabaseReference.updateChildrenAwait(updates: Map<String, Any?>) =
     suspendCancellableCoroutine { cont ->
         updateChildren(updates) { error, _ ->
             if (error == null) {

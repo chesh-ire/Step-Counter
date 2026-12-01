@@ -17,8 +17,15 @@ import com.example.stepcounter.MainActivity
 import com.example.stepcounter.R
 import com.example.stepcounter.StepCounterApp
 import com.example.stepcounter.data.local.entities.CalorieType
+import com.example.stepcounter.widget.StepWidgetProvider
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.util.Calendar
 
 class StepCounterService : Service(), SensorEventListener {
@@ -34,6 +41,9 @@ class StepCounterService : Service(), SensorEventListener {
     private var currentHour = -1
 
     private var caloriesAccumulator = 0.0
+
+    /** Today's step count, mirrored here so the Firebase sync can observe it. */
+    private val daySteps = MutableStateFlow<Int?>(null)
 
     private val midnightReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -79,6 +89,62 @@ class StepCounterService : Service(), SensorEventListener {
             currentDaySteps = todayEntry?.steps ?: 0
             lastUpdateDate = getStartOfDay()
             currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            daySteps.value = currentDaySteps
+        }
+
+        startFriendsSync()
+        startWidgetSync()
+    }
+
+    /** Keep the home-screen widget in step with the live count and the current goal. */
+    private fun startWidgetSync() {
+        val app = application as StepCounterApp
+        serviceScope.launch {
+            combine(
+                daySteps.filterNotNull(),
+                app.goalPreferences.userGoalsFlow.map { it.stepGoal }
+            ) { steps, goal -> steps to goal }
+                .distinctUntilChanged()
+                .conflate()
+                .collect { (steps, goal) ->
+                    StepWidgetProvider.update(this@StepCounterService, steps, goal)
+                    delay(WIDGET_UPDATE_INTERVAL_MS)
+                }
+        }
+    }
+
+    /**
+     * Keep my steps published to Firebase while the app is in the background. Without
+     * this, friends only saw my steps when I opened the UI (MainViewModel was the only
+     * publisher), so I showed 0 on their leaderboard all day.
+     *
+     * Throttled: publish the latest value, then wait [PUBLISH_INTERVAL_MS]; anything that
+     * arrives during the wait is conflated into a single publish afterwards.
+     */
+    private fun startFriendsSync() {
+        val app = application as StepCounterApp
+        val friends = app.friendsRepository
+        if (!friends.isAvailable) return
+        serviceScope.launch {
+            // Make sure an identity exists even if the UI has never been opened.
+            app.goalPreferences.ensureFriendIdentity()
+            combine(
+                app.goalPreferences.friendIdentityFlow.filterNotNull(),
+                daySteps.filterNotNull(),
+                app.goalPreferences.userGoalsFlow.map { it.stepGoal }
+            ) { identity, steps, goal -> Triple(identity, steps, goal) }
+                .distinctUntilChanged()
+                .conflate()
+                .collect { (identity, steps, goal) ->
+                    friends.publishProfile(
+                        id = identity.userId,
+                        name = identity.displayName,
+                        code = identity.friendCode,
+                        steps = steps,
+                        goal = goal
+                    )
+                    delay(PUBLISH_INTERVAL_MS)
+                }
         }
     }
 
@@ -98,7 +164,8 @@ class StepCounterService : Service(), SensorEventListener {
 
         if (lastUpdateDate != -1L && today > lastUpdateDate) {
             currentDaySteps = 0
-            initialStepCount = -1 
+            daySteps.value = 0
+            initialStepCount = -1
             stepsAtStartOfHour = -1
             lastUpdateDate = today
             currentHour = hour
@@ -133,6 +200,7 @@ class StepCounterService : Service(), SensorEventListener {
             
             if (stepsSinceLastChange > 0) {
                 currentDaySteps += stepsSinceLastChange
+                daySteps.value = currentDaySteps
                 updateDatabase(currentDaySteps, stepsSinceLastChange, stepsInCurrentHour)
                 
                 serviceScope.launch {
@@ -195,5 +263,7 @@ class StepCounterService : Service(), SensorEventListener {
     companion object {
         private const val NOTIFICATION_ID = 1
         private const val CALORIES_PER_STEP = 0.04
+        private const val PUBLISH_INTERVAL_MS = 30_000L
+        private const val WIDGET_UPDATE_INTERVAL_MS = 5_000L
     }
 }

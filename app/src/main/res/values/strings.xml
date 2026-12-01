@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">StepCounter</string>
+    <string name="widget_name">Daily Steps</string>
+    <string name="widget_description">See today\'s steps and goal progress at a glance</string>
+    <string name="widget_subtitle">steps of %1$s</string>
+    <string name="widget_goal_reached">steps · goal reached 🎉</string>
 </resources>
