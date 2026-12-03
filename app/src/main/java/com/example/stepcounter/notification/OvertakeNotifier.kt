@@ -9,7 +9,6 @@ import androidx.core.app.NotificationCompat
 import com.example.stepcounter.MainActivity
 import com.example.stepcounter.R
 import com.example.stepcounter.StepCounterApp
-import kotlin.random.Random
 
 /**
  * Posts a playful "someone just overtook you" notification so the live leaderboard
@@ -18,7 +17,9 @@ import kotlin.random.Random
 class OvertakeNotifier(private val context: Context) {
 
     @SuppressLint("MissingPermission")
-    fun notifyOvertaken(rivalName: String, rivalSteps: Int, stepsBehind: Int) {
+    fun notifyOvertaken(rivalName: String) {
+        if (QuietHours.isActive()) return
+
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -32,14 +33,9 @@ class OvertakeNotifier(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = TITLES.random()
-        val text = "$rivalName just overtook you with ${"%,d".format(rivalSteps)} steps — " +
-            "you're only ${"%,d".format(stepsBehind)} behind. ${TAUNTS.random()}"
-
         val notification = NotificationCompat.Builder(context, StepCounterApp.ALERT_CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentTitle("$rivalName overtook you")
+            .setContentText("Get up and walk")
             .setSmallIcon(R.drawable.placeholder)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
@@ -55,23 +51,5 @@ class OvertakeNotifier(private val context: Context) {
 
     companion object {
         private const val BASE_NOTIFICATION_ID = 2000
-
-        private val TITLES = listOf(
-            "🏃‍♂️ You've been overtaken!",
-            "💨 Someone just blew past you!",
-            "🔥 You're losing the lead!",
-            "⚡ Overtaken on the leaderboard!",
-            "😤 Don't let them get away!"
-        )
-
-        private val TAUNTS = listOf(
-            "Time to move those legs! 🦵",
-            "Catch up before they lap you! 🏁",
-            "A few stairs could fix this. 🪜",
-            "Go reclaim your spot! 👑",
-            "The race is on! 🏃‍♀️"
-        )
-
-        private fun <T> List<T>.random(): T = this[Random.nextInt(size)]
     }
 }

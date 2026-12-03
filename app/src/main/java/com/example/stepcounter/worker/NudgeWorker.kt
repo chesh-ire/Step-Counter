@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import com.example.stepcounter.MainActivity
 import com.example.stepcounter.R
 import com.example.stepcounter.StepCounterApp
+import com.example.stepcounter.notification.QuietHours
 import kotlinx.coroutines.flow.first
 
 class NudgeWorker(
@@ -18,6 +19,8 @@ class NudgeWorker(
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): androidx.work.ListenableWorker.Result {
+        if (QuietHours.isActive()) return androidx.work.ListenableWorker.Result.success()
+
         val app = applicationContext as StepCounterApp
         val lastActivity = app.goalPreferences.lastActivityTimestampFlow.first()
         val currentTime = System.currentTimeMillis()

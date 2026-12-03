@@ -306,11 +306,7 @@ class MainViewModel(
                     val wasBehindOrTied = theirPrev <= previousMySteps
                     val isAheadNow = rival.steps > mySteps
                     if (wasBehindOrTied && isAheadNow) {
-                        overtakeNotifier.notifyOvertaken(
-                            rivalName = rival.name,
-                            rivalSteps = rival.steps,
-                            stepsBehind = rival.steps - mySteps
-                        )
+                        overtakeNotifier.notifyOvertaken(rival.name)
                     }
                 }
             }
