@@ -3,6 +3,10 @@ package com.example.stepcounter.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.stepcounter.cat.CatBreed
+import com.example.stepcounter.cat.CatMood
+import com.example.stepcounter.cat.CatMoods
+import com.example.stepcounter.cat.CatProfile
 import com.example.stepcounter.data.local.entities.*
 import com.example.stepcounter.data.preferences.FriendIdentity
 import com.example.stepcounter.data.preferences.GoalPreferences
@@ -73,6 +77,59 @@ class MainViewModel(
         workoutMinutes + walkingMinutes
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
+    // ---------------- Cat companion ----------------
+
+    /** Ticks at the top of every minute so the cat falls asleep at bedtime with the app open. */
+    private val minuteTicker: Flow<Long> = flow {
+        while (true) {
+            val now = System.currentTimeMillis()
+            emit(now)
+            delay(60_000L - now % 60_000L)
+        }
+    }
+
+    val catProfile: StateFlow<CatProfile?> = goalPreferences.catProfileFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** True once preferences have loaded and no cat has been adopted yet. */
+    val needsCatAdoption: StateFlow<Boolean> = goalPreferences.catProfileFlow
+        .map { it == null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** Steps since today's wake window opened (5am). Re-queried when the day rolls over. */
+    private val stepsSinceWakeWindow: Flow<Int> = minuteTicker
+        .map { CatMoods.wakeWindowStart(it) }
+        .distinctUntilChanged()
+        .flatMapLatest { from -> repository.observeStepsSince(from) }
+
+    val catMood: StateFlow<CatMood> = combine(
+        todaySteps,
+        userGoals,
+        stepsSinceWakeWindow,
+        minuteTicker
+    ) { steps, goals, sinceWake, now ->
+        CatMoods.moodNow(steps, goals.stepGoal, sinceWake, now)
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CatMood.CONTENT)
+
+    fun adoptCat(breed: CatBreed, name: String) {
+        viewModelScope.launch { goalPreferences.saveCat(breed, name) }
+    }
+
+    /** My cat + its live mood, used to patch my own leaderboard rows and publish to friends. */
+    private val myCat: Flow<Pair<CatProfile?, CatMood>> =
+        combine(catProfile, catMood) { cat, mood -> cat to mood }.distinctUntilChanged()
+
+    private fun FriendProfile.withMyLiveState(steps: Int, name: String, cat: CatProfile?, mood: CatMood) =
+        copy(
+            steps = steps,
+            name = name,
+            catBreed = cat?.breed ?: catBreed,
+            catName = cat?.name ?: catName,
+            catMood = if (cat != null) mood else catMood
+        )
+
     // Food Logging
     private val _foodSearchResults = MutableStateFlow<List<FoodItem>>(emptyList())
     val foodSearchResults: StateFlow<List<FoodItem>> = _foodSearchResults.asStateFlow()
@@ -122,12 +179,12 @@ class MainViewModel(
      * so it moves instantly, without waiting for the Firebase round-trip.
      */
     val leaderboard: StateFlow<List<FriendProfile>> = combine(
-        remoteLeaderboard, todaySteps, userGoals, _friendIdentity
-    ) { remote, mySteps, goals, identity ->
+        remoteLeaderboard, todaySteps, userGoals, _friendIdentity, myCat
+    ) { remote, mySteps, goals, identity, (cat, mood) ->
         if (identity == null) return@combine remote
         val hasMe = remote.any { it.isMe }
         val patched = remote.map { profile ->
-            if (profile.isMe) profile.copy(steps = maxOf(profile.steps, mySteps), name = identity.displayName)
+            if (profile.isMe) profile.withMyLiveState(maxOf(profile.steps, mySteps), identity.displayName, cat, mood)
             else profile
         }.toMutableList()
         if (!hasMe) {
@@ -140,7 +197,10 @@ class MainViewModel(
                     steps = mySteps,
                     goal = goals.stepGoal,
                     lastUpdated = System.currentTimeMillis(),
-                    isMe = true
+                    isMe = true,
+                    catBreed = cat?.breed,
+                    catName = cat?.name,
+                    catMood = mood
                 )
             )
         }
@@ -174,11 +234,11 @@ class MainViewModel(
 
     /** Selected group's leaderboard, with my own row patched to my live local steps. */
     val groupLeaderboard: StateFlow<List<FriendProfile>> = combine(
-        remoteGroupLeaderboard, todaySteps, _friendIdentity
-    ) { remote, mySteps, identity ->
+        remoteGroupLeaderboard, todaySteps, _friendIdentity, myCat
+    ) { remote, mySteps, identity, (cat, mood) ->
         if (identity == null) return@combine remote
         remote.map { profile ->
-            if (profile.isMe) profile.copy(steps = maxOf(profile.steps, mySteps), name = identity.displayName)
+            if (profile.isMe) profile.withMyLiveState(maxOf(profile.steps, mySteps), identity.displayName, cat, mood)
             else profile
         }.sortedByDescending { it.steps }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -201,15 +261,18 @@ class MainViewModel(
             combine(
                 _friendIdentity.filterNotNull(),
                 todaySteps,
-                userGoals.map { it.stepGoal }.distinctUntilChanged()
-            ) { identity, steps, goal -> Triple(identity, steps, goal) }
-                .collect { (identity, steps, goal) ->
+                userGoals.map { it.stepGoal }.distinctUntilChanged(),
+                myCat
+            ) { identity, steps, goal, cat -> PublishState(identity, steps, goal, cat.first, cat.second) }
+                .collect { state ->
                     friendsRepository.publishProfile(
-                        id = identity.userId,
-                        name = identity.displayName,
-                        code = identity.friendCode,
-                        steps = steps,
-                        goal = goal
+                        id = state.identity.userId,
+                        name = state.identity.displayName,
+                        code = state.identity.friendCode,
+                        steps = state.steps,
+                        goal = state.goal,
+                        cat = state.cat,
+                        catMood = state.catMood
                     )
                 }
         }
@@ -475,6 +538,14 @@ class MainViewModel(
     fun toggleDarkMode(isDark: Boolean) {
         viewModelScope.launch { goalPreferences.toggleDarkMode(isDark) }
     }
+
+    private data class PublishState(
+        val identity: FriendIdentity,
+        val steps: Int,
+        val goal: Int,
+        val cat: CatProfile?,
+        val catMood: CatMood
+    )
 
     class Factory(
         private val repository: HealthRepository,

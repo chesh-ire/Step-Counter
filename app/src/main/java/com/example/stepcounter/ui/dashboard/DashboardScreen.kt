@@ -20,10 +20,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.stepcounter.cat.CatMood
+import com.example.stepcounter.cat.CatMoods
+import com.example.stepcounter.cat.CatProfile
 import com.example.stepcounter.ui.MainViewModel
+import com.example.stepcounter.ui.cat.CatAvatar
+import com.example.stepcounter.ui.cat.CatHeadTip
+import com.example.stepcounter.ui.cat.CatPickerDialog
 import com.example.stepcounter.ui.components.BottomNavigationBar
 import com.example.stepcounter.ui.theme.*
 import com.example.stepcounter.widget.StepWidgetProvider
@@ -47,6 +54,22 @@ fun DashboardScreen(
     val caloriesBurned by viewModel.todayCaloriesBurned.collectAsStateWithLifecycle()
     val activeMinutes by viewModel.todayActiveMinutes.collectAsStateWithLifecycle()
     val userGoals by viewModel.userGoals.collectAsStateWithLifecycle()
+    val cat by viewModel.catProfile.collectAsStateWithLifecycle()
+    val catMood by viewModel.catMood.collectAsStateWithLifecycle()
+    val needsCatAdoption by viewModel.needsCatAdoption.collectAsStateWithLifecycle()
+    var showCatPicker by remember { mutableStateOf(false) }
+
+    if (needsCatAdoption || showCatPicker) {
+        CatPickerDialog(
+            current = cat,
+            canDismiss = !needsCatAdoption,
+            onDismiss = { showCatPicker = false },
+            onSave = { breed, name ->
+                viewModel.adoptCat(breed, name)
+                showCatPicker = false
+            }
+        )
+    }
 
     val netCalories = (caloriesConsumed - caloriesBurned)
 
@@ -123,7 +146,13 @@ fun DashboardScreen(
 
             // Steps Gauge
             item {
-                StepsGauge(steps = steps, goal = userGoals.stepGoal)
+                StepsGauge(
+                    steps = steps,
+                    goal = userGoals.stepGoal,
+                    cat = cat,
+                    catMood = catMood,
+                    onChangeCat = { showCatPicker = true }
+                )
             }
 
             item { Spacer(modifier = Modifier.height(32.dp)) }
@@ -159,47 +188,110 @@ fun DashboardScreen(
 }
 
 @Composable
-fun StepsGauge(steps: Int, goal: Int) {
+fun StepsGauge(
+    steps: Int,
+    goal: Int,
+    cat: CatProfile? = null,
+    catMood: CatMood = CatMood.CONTENT,
+    onChangeCat: () -> Unit = {}
+) {
     val progress = if (goal > 0) steps.toFloat() / goal else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 1500), label = ""
     )
+    val formattedSteps = String.format(Locale.getDefault(), "%,d", steps)
+    val formattedGoal = String.format(Locale.getDefault(), "%,d", goal)
 
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(260.dp)) {
-        androidx.compose.foundation.Canvas(modifier = Modifier.size(240.dp)) {
-            drawArc(
-                color = CardNavy,
-                startAngle = 135f,
-                sweepAngle = 270f,
-                useCenter = false,
-                style = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
-            )
-            drawArc(
-                brush = Brush.sweepGradient(
-                    0f to AccentCyan,
-                    0.5f to AccentBlue,
-                    1f to AccentCyan
-                ),
-                startAngle = 135f,
-                sweepAngle = 270f * animatedProgress,
-                useCenter = false,
-                style = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
-            )
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(260.dp)) {
+            androidx.compose.foundation.Canvas(modifier = Modifier.size(240.dp)) {
+                drawArc(
+                    color = CardNavy,
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    style = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        0f to AccentCyan,
+                        0.5f to AccentBlue,
+                        1f to AccentCyan
+                    ),
+                    startAngle = 135f,
+                    sweepAngle = 270f * animatedProgress,
+                    useCenter = false,
+                    style = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            if (cat != null) {
+                // Cat head riding the tip of the progress arc. The arc's centre line is the
+                // edge of the 240dp canvas, i.e. a 120dp radius from the gauge centre.
+                val tipAngle = Math.toRadians(135.0 + 270.0 * animatedProgress)
+                val tipRadius = 120.dp
+                CatHeadTip(
+                    breed = cat.breed,
+                    mood = catMood,
+                    modifier = Modifier
+                        .offset(
+                            x = tipRadius * kotlin.math.cos(tipAngle).toFloat(),
+                            y = tipRadius * kotlin.math.sin(tipAngle).toFloat()
+                        )
+                        .size(38.dp)
+                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CatAvatar(
+                        breed = cat.breed,
+                        mood = catMood,
+                        name = cat.name,
+                        modifier = Modifier.size(108.dp),
+                        onLongPress = onChangeCat
+                    )
+                    Text(
+                        text = formattedSteps,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text(
+                        text = "of $formattedGoal steps",
+                        color = AccentCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = formattedSteps,
+                        style = MaterialTheme.typography.displayMedium,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text(text = "Steps", color = TextWhite, fontSize = 18.sp)
+                    Text(
+                        text = "Goal: $formattedGoal",
+                        color = AccentCyan,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (cat != null) {
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             Text(
-                text = String.format(Locale.getDefault(), "%,d", steps),
-                style = MaterialTheme.typography.displayMedium,
+                text = CatMoods.caption(cat.name, catMood, hour),
                 color = TextWhite,
-                fontWeight = FontWeight.Black
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
             )
-            Text(text = "Steps", color = TextWhite, fontSize = 18.sp)
             Text(
-                text = "Goal: ${String.format(Locale.getDefault(), "%,d", goal)}",
-                color = AccentCyan,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
+                text = "Tap to pet · hold to change cat",
+                color = TextGray,
+                fontSize = 11.sp
             )
         }
     }

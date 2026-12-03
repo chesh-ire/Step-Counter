@@ -52,6 +52,11 @@ class HealthRepository(
     fun getHourlyStepsForToday(): Flow<List<HourlyStep>> = 
         stepDao.getHourlyStepsForDay(getStartOfDay(), getEndOfDay())
 
+    /** Steps recorded in hourly buckets starting at or after [from]. Used to wake the cat. */
+    fun observeStepsSince(from: Long): Flow<Int> = stepDao.observeHourlyStepsSince(from)
+
+    suspend fun getStepsSince(from: Long): Int = stepDao.getHourlyStepsSince(from)
+
     suspend fun updateHourlySteps(stepsInHour: Int) {
         stepDao.insertHourlyStep(HourlyStep(hourTimestamp = getStartOfHour(), steps = stepsInHour))
     }

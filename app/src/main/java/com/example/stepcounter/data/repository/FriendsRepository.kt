@@ -14,6 +14,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import com.example.stepcounter.cat.CatBreed
+import com.example.stepcounter.cat.CatMood
+import com.example.stepcounter.cat.CatMoods
+import com.example.stepcounter.cat.CatProfile
+import java.util.Calendar
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -25,7 +30,11 @@ data class FriendProfile(
     val steps: Int,
     val goal: Int,
     val lastUpdated: Long,
-    val isMe: Boolean = false
+    val isMe: Boolean = false,
+    /** The member's adopted cat, if any. Null for members who haven't adopted one (or old app versions). */
+    val catBreed: CatBreed? = null,
+    val catName: String? = null,
+    val catMood: CatMood = CatMood.ASLEEP
 )
 
 sealed class AddFriendResult {
@@ -67,7 +76,8 @@ sealed class GroupResult {
  * Minimal real-time backend on top of Firebase Realtime Database.
  *
  * Schema:
- *   /users/{userId} = { name, code, steps, goal, lastUpdated, friends/{friendId}: true }
+ *   /users/{userId} = { name, code, steps, goal, lastUpdated, catBreed?, catName?, catMood?,
+ *                       friends/{friendId}: true }
  *   /codes/{CODE}   = userId   (lookup table so friends can be added by a short code)
  *
  * No auth is used — each device owns a locally-generated userId. Secure the DB with
@@ -88,7 +98,15 @@ class FriendsRepository {
     val isAvailable: Boolean get() = db != null
 
     /** Push my latest profile + today's steps so friends see me live. */
-    suspend fun publishProfile(id: String, name: String, code: String, steps: Int, goal: Int) {
+    suspend fun publishProfile(
+        id: String,
+        name: String,
+        code: String,
+        steps: Int,
+        goal: Int,
+        cat: CatProfile? = null,
+        catMood: CatMood? = null
+    ) {
         val root = db ?: return
         val updates = hashMapOf<String, Any>(
             "/users/$id/name" to name,
@@ -98,6 +116,12 @@ class FriendsRepository {
             "/users/$id/lastUpdated" to System.currentTimeMillis(),
             "/codes/$code" to id
         )
+        // Only written once a cat is adopted, so callers without cat info never clear it.
+        if (cat != null) {
+            updates["/users/$id/catBreed"] = cat.breed.name
+            updates["/users/$id/catName"] = cat.name
+            if (catMood != null) updates["/users/$id/catMood"] = catMood.name
+        }
         try {
             root.updateChildrenAwait(updates)
         } catch (e: Exception) {
@@ -191,7 +215,14 @@ class FriendsRepository {
                             code = child.child("code").getValue(String::class.java) ?: "",
                             steps = if (lastUpdated < startOfToday) 0 else rawSteps,
                             goal = child.child("goal").getValue(Long::class.java)?.toInt() ?: 10000,
-                            lastUpdated = lastUpdated
+                            lastUpdated = lastUpdated,
+                            catBreed = CatBreed.fromId(child.child("catBreed").getValue(String::class.java)),
+                            catName = child.child("catName").getValue(String::class.java),
+                            catMood = remoteCatMood(
+                                child.child("catMood").getValue(String::class.java),
+                                lastUpdated,
+                                startOfToday
+                            )
                         )
                     }
                     trySend(users)
@@ -456,6 +487,17 @@ class FriendsRepository {
         }
 
     /** Start of the current day in the device's local timezone, in millis. */
+    /**
+     * A member's published mood goes stale when their phone stops republishing (nobody walks
+     * at night). Show their cat asleep at bedtime and until they've published today.
+     */
+    private fun remoteCatMood(published: String?, lastUpdated: Long, startOfToday: Long): CatMood {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hour >= CatMoods.BEDTIME_HOUR || hour < CatMoods.WAKE_WINDOW_START_HOUR) return CatMood.ASLEEP
+        if (lastUpdated < startOfToday) return CatMood.ASLEEP
+        return CatMood.entries.firstOrNull { it.name == published } ?: CatMood.ASLEEP
+    }
+
     private fun getStartOfDay(): Long =
         java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.HOUR_OF_DAY, 0)

@@ -21,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.stepcounter.data.repository.AddFriendResult
 import com.example.stepcounter.data.repository.FriendProfile
+import com.example.stepcounter.ui.cat.CatHeadImage
 import com.example.stepcounter.data.repository.GroupResult
 import com.example.stepcounter.data.repository.StepGroup
 import com.example.stepcounter.ui.MainViewModel
@@ -1017,6 +1020,18 @@ private fun LeaderboardRow(profile: FriendProfile, rank: Int, maxSteps: Int, onE
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (profile.catBreed != null) {
+                            CatHeadImage(
+                                breed = profile.catBreed,
+                                mood = profile.catMood,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .semantics {
+                                        contentDescription = "${profile.catName ?: "Cat"}, ${profile.catMood.name.lowercase()}"
+                                    }
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Text(
                             text = if (profile.isMe) "${profile.name} (You)" else profile.name,
                             color = TextWhite,
@@ -1043,7 +1058,10 @@ private fun LeaderboardRow(profile: FriendProfile, rank: Int, maxSteps: Int, onE
                         }
                     }
                     Text(
-                        text = "Goal ${"%,d".format(profile.goal)}",
+                        text = buildString {
+                            append("Goal ${"%,d".format(profile.goal)}")
+                            if (profile.catName != null) append(" · with ${profile.catName}")
+                        },
                         color = TextGray,
                         fontSize = 11.sp
                     )

@@ -20,6 +20,12 @@ interface StepDao {
 
     @Query("SELECT * FROM hourly_steps WHERE hourTimestamp >= :startOfDay AND hourTimestamp <= :endOfDay ORDER BY hourTimestamp ASC")
     fun getHourlyStepsForDay(startOfDay: Long, endOfDay: Long): Flow<List<HourlyStep>>
+
+    @Query("SELECT COALESCE(SUM(steps), 0) FROM hourly_steps WHERE hourTimestamp >= :from")
+    fun observeHourlyStepsSince(from: Long): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(steps), 0) FROM hourly_steps WHERE hourTimestamp >= :from")
+    suspend fun getHourlyStepsSince(from: Long): Int
 }
 
 @Dao

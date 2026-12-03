@@ -16,6 +16,9 @@ import androidx.core.app.NotificationCompat
 import com.example.stepcounter.MainActivity
 import com.example.stepcounter.R
 import com.example.stepcounter.StepCounterApp
+import com.example.stepcounter.cat.CatMoods
+import com.example.stepcounter.cat.CatProfile
+import com.example.stepcounter.data.preferences.FriendIdentity
 import com.example.stepcounter.data.local.entities.CalorieType
 import com.example.stepcounter.widget.StepWidgetProvider
 import kotlinx.coroutines.*
@@ -96,18 +99,21 @@ class StepCounterService : Service(), SensorEventListener {
         startWidgetSync()
     }
 
-    /** Keep the home-screen widget in step with the live count and the current goal. */
+    /** Keep the home-screen widget in step with the live count, the goal, and the cat. */
     private fun startWidgetSync() {
         val app = application as StepCounterApp
         serviceScope.launch {
             combine(
                 daySteps.filterNotNull(),
-                app.goalPreferences.userGoalsFlow.map { it.stepGoal }
-            ) { steps, goal -> steps to goal }
+                app.goalPreferences.userGoalsFlow.map { it.stepGoal },
+                app.goalPreferences.catProfileFlow
+            ) { steps, goal, cat -> Triple(steps, goal, cat) }
                 .distinctUntilChanged()
                 .conflate()
-                .collect { (steps, goal) ->
-                    StepWidgetProvider.update(this@StepCounterService, steps, goal)
+                .collect { (steps, goal, cat) ->
+                    val sinceWake = app.repository.getStepsSince(CatMoods.wakeWindowStart())
+                    val mood = CatMoods.moodNow(steps, goal, sinceWake)
+                    StepWidgetProvider.update(this@StepCounterService, steps, goal, cat, mood)
                     delay(WIDGET_UPDATE_INTERVAL_MS)
                 }
         }
@@ -131,17 +137,24 @@ class StepCounterService : Service(), SensorEventListener {
             combine(
                 app.goalPreferences.friendIdentityFlow.filterNotNull(),
                 daySteps.filterNotNull(),
-                app.goalPreferences.userGoalsFlow.map { it.stepGoal }
-            ) { identity, steps, goal -> Triple(identity, steps, goal) }
+                app.goalPreferences.userGoalsFlow.map { it.stepGoal },
+                app.goalPreferences.catProfileFlow
+            ) { identity, steps, goal, cat -> FriendsSnapshot(identity, steps, goal, cat) }
                 .distinctUntilChanged()
                 .conflate()
-                .collect { (identity, steps, goal) ->
+                .collect { (identity, steps, goal, cat) ->
+                    val mood = cat?.let {
+                        val sinceWake = app.repository.getStepsSince(CatMoods.wakeWindowStart())
+                        CatMoods.moodNow(steps, goal, sinceWake)
+                    }
                     friends.publishProfile(
                         id = identity.userId,
                         name = identity.displayName,
                         code = identity.friendCode,
                         steps = steps,
-                        goal = goal
+                        goal = goal,
+                        cat = cat,
+                        catMood = mood
                     )
                     delay(PUBLISH_INTERVAL_MS)
                 }
@@ -259,6 +272,13 @@ class StepCounterService : Service(), SensorEventListener {
         sensorManager.unregisterListener(this)
         serviceScope.cancel()
     }
+
+    private data class FriendsSnapshot(
+        val identity: FriendIdentity,
+        val steps: Int,
+        val goal: Int,
+        val cat: CatProfile?
+    )
 
     companion object {
         private const val NOTIFICATION_ID = 1

@@ -7,6 +7,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import com.example.stepcounter.cat.CatBreed
+import com.example.stepcounter.cat.CatProfile
 import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "goals")
@@ -40,6 +42,8 @@ class GoalPreferences(private val context: Context) {
         val USER_ID = stringPreferencesKey("friend_user_id")
         val DISPLAY_NAME = stringPreferencesKey("friend_display_name")
         val FRIEND_CODE = stringPreferencesKey("friend_code")
+        val CAT_BREED = stringPreferencesKey("cat_breed")
+        val CAT_NAME = stringPreferencesKey("cat_name")
     }
 
     val userGoalsFlow: Flow<UserGoals> = context.dataStore.data.map { preferences ->
@@ -64,6 +68,19 @@ class GoalPreferences(private val context: Context) {
             displayName = preferences[DISPLAY_NAME] ?: "Me",
             friendCode = preferences[FRIEND_CODE] ?: ""
         )
+    }
+
+    /** The user's adopted cat, or null until they've picked one. */
+    val catProfileFlow: Flow<CatProfile?> = context.dataStore.data.map { preferences ->
+        val breed = CatBreed.fromId(preferences[CAT_BREED]) ?: return@map null
+        CatProfile(breed = breed, name = preferences[CAT_NAME] ?: breed.suggestedName)
+    }
+
+    suspend fun saveCat(breed: CatBreed, name: String) {
+        context.dataStore.edit { preferences ->
+            preferences[CAT_BREED] = breed.name
+            preferences[CAT_NAME] = name.trim().ifEmpty { breed.suggestedName }
+        }
     }
 
     /** Returns the stable identity, generating (and persisting) one on first use. */

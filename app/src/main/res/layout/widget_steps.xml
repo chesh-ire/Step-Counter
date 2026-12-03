@@ -11,12 +11,15 @@
     android:paddingTop="8dp"
     android:paddingBottom="8dp">
 
+    <!-- Shows the user's cat (bitmap) once adopted; falls back to the walk icon. -->
     <ImageView
-        android:layout_width="36dp"
-        android:layout_height="36dp"
+        android:id="@+id/widget_cat"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="@drawable/widget_icon_bg"
         android:contentDescription="@null"
-        android:padding="8dp"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
         android:src="@drawable/ic_widget_walk" />
 
     <LinearLayout
